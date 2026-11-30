@@ -141,7 +141,7 @@ def review_batch(text):
         "temperature": 0.2
     }
     req = urllib.request.Request(models_url, data=json.dumps(payload).encode("utf-8"), headers=models_headers, method="POST")
-    with urllib.request.urlopen(req, timeout=1200) as resp:
+    with urllib.request.urlopen(req, timeout=1500) as resp:
         return json.loads(json.loads(resp.read().decode("utf-8"))["choices"][0]["message"]["content"])
 
 NL = chr(10)

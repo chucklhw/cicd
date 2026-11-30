@@ -16,7 +16,7 @@ permissions:
 jobs:
   pr-code-review:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       PAT: ${{ secrets.CROSS_REPO_PAT }}
       REPO: ${{ github.event.client_payload.repo || format('{0}/langgraph-app', github.repository_owner) }}
@@ -48,5 +48,5 @@ jobs:
         run: ollama pull "$AI_MODEL"
 
       - name: Fetch PR Info, Diff and Submit AI Review
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: python3 scripts/ai_review.py
