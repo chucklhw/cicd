@@ -14,7 +14,7 @@ gh_headers = {
 # 1. Fetch PR metadata to verify existence and get head_sha
 pr_url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}"
 req_pr = urllib.request.Request(pr_url, headers=gh_headers)
-with urllib.request.urlopen(req_pr) as resp:
+with urllib.request.urlopen(req_pr, timeout=60) as resp:
     pr_data = json.loads(resp.read().decode("utf-8"))
     head_sha = pr_data["head"]["sha"]
     pr_title = pr_data["title"]
@@ -23,7 +23,7 @@ with urllib.request.urlopen(req_pr) as resp:
 diff_headers = gh_headers.copy()
 diff_headers["Accept"] = "application/vnd.github.v3.diff"
 req_diff = urllib.request.Request(pr_url, headers=diff_headers)
-with urllib.request.urlopen(req_diff) as resp:
+with urllib.request.urlopen(req_diff, timeout=60) as resp:
     raw_diff = resp.read().decode("utf-8", errors="ignore")
 
 # 3. Parse diff into hunks. Each new-file line gets a number; valid_lines[path][n] = line text
@@ -198,7 +198,7 @@ if unplaced:
 def post(body, comments):
     payload = {"commit_id": head_sha, "body": body, "event": "COMMENT", "comments": comments}
     req = urllib.request.Request(review_url, data=json.dumps(payload).encode("utf-8"), headers=gh_headers, method="POST")
-    with urllib.request.urlopen(req):
+    with urllib.request.urlopen(req, timeout=60):
         pass
 
 try:
