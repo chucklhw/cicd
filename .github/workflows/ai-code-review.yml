@@ -1,0 +1,50 @@
+name: Run AI PR Code Review
+
+on:
+  repository_dispatch:
+    types: [ai-pr-review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Target Pull Request number in langgraph-app (e.g., 12)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  pr-code-review:
+    runs-on: ubuntu-latest
+    env:
+      PAT: ${{ secrets.CROSS_REPO_PAT }}
+      REPO: ${{ github.event.client_payload.repo || format('{0}/langgraph-app', github.repository_owner) }}
+      PR_NUMBER: ${{ github.event.client_payload.pr_number || inputs.pr_number }}
+      AI_MODEL: ${{ vars.AI_REVIEW_MODEL || 'qwen2.5-coder:7b' }}
+    steps:
+      - name: Checkout review script
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+
+      - name: Cache Ollama models
+        id: ollama-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.ollama/models
+          key: ollama-${{ env.AI_MODEL }}
+
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          # Default context is too small for an 8k-char diff batch plus prompt and reply
+          OLLAMA_CONTEXT_LENGTH=8192 nohup ollama serve > ollama.log 2>&1 &
+          for i in $(seq 1 30); do curl -s localhost:11434 >/dev/null && break; sleep 2; done
+
+      - name: Pull model (skipped on cache hit)
+        if: steps.ollama-cache.outputs.cache-hit != 'true'
+        run: ollama pull "$AI_MODEL"
+
+      - name: Fetch PR Info, Diff and Submit AI Review
+        run: python3 scripts/ai_review.py
