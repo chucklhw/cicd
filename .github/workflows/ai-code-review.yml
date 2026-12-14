@@ -18,11 +18,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      PAT: ${{ secrets.CROSS_REPO_PAT }}
       REPO: ${{ github.event.client_payload.repo || format('{0}/langgraph-app', github.repository_owner) }}
       PR_NUMBER: ${{ github.event.client_payload.pr_number || inputs.pr_number }}
       AI_MODEL: ${{ vars.AI_REVIEW_MODEL || 'qwen2.5-coder:7b' }}
     steps:
+      - name: Split target repo into owner and name
+        id: target
+        run: |
+          echo "owner=${REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub App token for target repo
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-contents: read
+          permission-pull-requests: write
+
       - name: Checkout review script
         uses: actions/checkout@v7
         with:
@@ -49,4 +65,6 @@ jobs:
 
       - name: Fetch PR Info, Diff and Submit AI Review
         timeout-minutes: 30
+        env:
+          PAT: ${{ steps.app-token.outputs.token }}
         run: python3 scripts/ai_review.py
