@@ -127,7 +127,9 @@ system_prompt = chr(10).join([
     "   - \"code\": string, the exact text of that line, copied without the [Line X] prefix or the leading +/space",
     "   - \"body\": string, specific issue explanation and fix suggestion in Markdown",
     "Only comment on real problems. Return an empty array [] for comments if no obvious issues are found. "
-    "Write the review content in Chinese.",
+    "Write the summary and every comment in clear, professional Australian English (for example 'behaviour', 'initialise'). "
+    "Use short plain sentences that a developer can read at a glance: say what the problem is, why it matters, "
+    "and how to fix it. Do not use any other language.",
 ])
 
 def review_batch(text):
