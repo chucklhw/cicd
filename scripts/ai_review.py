@@ -134,25 +134,14 @@ for t in threads:
         resolved.append({"path": t["path"], "code": code, "body": first["body"]})
 resolved_keys = {(r["path"], r["code"]) for r in resolved if r["code"]}
 
-# 4. Call the local Ollama server (OpenAI-compatible API), one call per batch
-models_url = "http://localhost:11434/v1/chat/completions"
-models_headers = {"Content-Type": "application/json"}
+# 4. Call Gemini through its OpenAI-compatible API, one call per batch
+models_url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+models_headers = {"Content-Type": "application/json", "Authorization": f"Bearer {os.environ['GEMINI_API_KEY']}"}
 
-system_prompt = chr(10).join([
-    "You are a senior LangGraph for TypeScript (@langchain/langgraph) architect. Review the following Pull Request diff "
-    "(each line prefixed with [Line X] indicates the exact line number in the new file).",
-    "Strictly output valid JSON with the following schema:",
-    "1. \"summary\": string, short review summary in Markdown.",
-    "2. \"comments\": array of inline issue objects, each containing:",
-    "   - \"path\": string, relative file path (exactly as shown in the \"=== File: ... ===\" header)",
-    "   - \"line\": integer, the [Line X] number of the exact line the issue is on (never a [Deleted] line)",
-    "   - \"code\": string, the exact text of that line, copied without the [Line X] prefix or the leading +/space",
-    "   - \"body\": string, specific issue explanation and fix suggestion in Markdown",
-    "Only comment on real problems. Return an empty array [] for comments if no obvious issues are found. "
-    "Write the summary and every comment in clear, professional Australian English (for example 'behaviour', 'initialise'). "
-    "Use short plain sentences that a developer can read at a glance: say what the problem is, why it matters, "
-    "and how to fix it. Do not use any other language.",
-])
+# The system prompt is the body of the code review skill, without its frontmatter
+skill_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "code-review", "SKILL.md")
+with open(skill_path, encoding="utf-8") as f:
+    system_prompt = re.sub(r"\A---\n.*?\n---\n", "", f.read(), flags=re.S).strip()
 
 def review_batch(text, paths):
     user_parts = [f"PR Title: {pr_title}", ""]
@@ -217,7 +206,7 @@ for c in raw_comments:
 
 # 6. Post summary and inline comments via Pull Request Reviews API
 review_url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}/reviews"
-summary = f"### AI Code Review (via Ollama: {os.environ['AI_MODEL']})" + NL + NL + (NL + NL).join(summaries)
+summary = f"### AI Code Review (via Gemini: {os.environ['AI_MODEL']})" + NL + NL + (NL + NL).join(summaries)
 # Passed: the whole diff was reviewed and no new issue was found
 if not filtered_comments and not unplaced and not failed and skipped <= 0:
     summary = "## ✅ AI Code Review Approved" + NL + NL + "No new issues found in this pull request." + NL + NL + summary
