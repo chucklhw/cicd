@@ -112,6 +112,28 @@ for b in batches[MAX_BATCHES:]:
 skipped = len(batches) - MAX_BATCHES
 batches = batches[:MAX_BATCHES]
 
+# 3c. Fetch review threads already marked resolved, so the same issue is not raised again.
+# A thread's commented line is the last line of its diffHunk; it is matched by path + line text.
+owner, name = repo.split("/", 1)
+query = """query($owner: String!, $name: String!, $pr: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+    reviewThreads(first: 100) { nodes { isResolved path comments(first: 1) { nodes { body diffHunk } } } }
+  } } }"""
+gql_payload = {"query": query, "variables": {"owner": owner, "name": name, "pr": int(pr_number)}}
+req_gql = urllib.request.Request("https://api.github.com/graphql", data=json.dumps(gql_payload).encode("utf-8"),
+                                 headers=gh_headers, method="POST")
+with urllib.request.urlopen(req_gql, timeout=60) as resp:
+    threads = json.loads(resp.read().decode("utf-8"))["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+
+resolved = []  # {"path", "code", "body"}
+for t in threads:
+    if t["isResolved"] and t["comments"]["nodes"]:
+        first = t["comments"]["nodes"][0]
+        hunk_lines = (first.get("diffHunk") or "").splitlines()
+        code = hunk_lines[-1][1:].strip() if hunk_lines else ""
+        resolved.append({"path": t["path"], "code": code, "body": first["body"]})
+resolved_keys = {(r["path"], r["code"]) for r in resolved if r["code"]}
+
 # 4. Call the local Ollama server (OpenAI-compatible API), one call per batch
 models_url = "http://localhost:11434/v1/chat/completions"
 models_headers = {"Content-Type": "application/json"}
@@ -132,13 +154,20 @@ system_prompt = chr(10).join([
     "and how to fix it. Do not use any other language.",
 ])
 
-def review_batch(text):
+def review_batch(text, paths):
+    user_parts = [f"PR Title: {pr_title}", ""]
+    done = [r for r in resolved if r["path"] in paths]
+    if done:
+        user_parts.append("These issues were raised before and have been resolved. Do not raise them again:")
+        user_parts += [f"- {r['path']}: `{r['code']}` - {r['body'][:300]}" for r in done]
+        user_parts.append("")
+    user_parts += ["Annotated Diff:", "```diff", text, "```"]
     payload = {
         "model": os.environ["AI_MODEL"],
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": chr(10).join([f"PR Title: {pr_title}", "", "Annotated Diff:", "```diff", text, "```"])}
+            {"role": "user", "content": chr(10).join(user_parts)}
         ],
         "temperature": 0.2
     }
@@ -151,7 +180,7 @@ summaries, raw_comments, failed = [], [], 0
 for i, batch in enumerate(batches, 1):
     print(f"Reviewing batch {i}/{len(batches)}")
     try:
-        r = review_batch(NL.join(batch["texts"]))
+        r = review_batch(NL.join(batch["texts"]), batch["paths"])
     except Exception as e:  # network error, timeout or invalid JSON: skip this batch, keep the rest
         print(f"Batch {i} failed: {e}")
         failed += 1
@@ -173,11 +202,13 @@ def resolve_line(path, line, code):
         return None  # quoted code does not exist in the diff: do not guess
     return line if isinstance(line, int) and line in lines else None
 
-filtered_comments, unplaced, seen = [], [], set()
+filtered_comments, unplaced, seen, already_resolved = [], [], set(), 0
 for c in raw_comments:
     path, line, body = c.get("path"), c.get("line"), str(c.get("body", "")).strip()
     n = resolve_line(path, line, c.get("code"))
-    if n is not None:
+    if n is not None and (path, valid_lines[path][n]) in resolved_keys:
+        already_resolved += 1  # same file and line text as a resolved thread: do not raise again
+    elif n is not None:
         if (path, n, body) not in seen:
             seen.add((path, n, body))
             filtered_comments.append({"path": path, "line": n, "side": "RIGHT", "body": body})
@@ -187,6 +218,11 @@ for c in raw_comments:
 # 6. Post summary and inline comments via Pull Request Reviews API
 review_url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}/reviews"
 summary = f"### AI Code Review (via Ollama: {os.environ['AI_MODEL']})" + NL + NL + (NL + NL).join(summaries)
+# Passed: the whole diff was reviewed and no new issue was found
+if not filtered_comments and not unplaced and not failed and skipped <= 0:
+    summary = "## ✅ AI Code Review Approved" + NL + NL + "No new issues found in this pull request." + NL + NL + summary
+if already_resolved:
+    summary += NL + NL + f"> {already_resolved} issue(s) matching previously resolved comments were not raised again."
 if skipped > 0:
     names = NL.join(f"> - `{p}`" + (" (partially reviewed)" if p in reviewed_paths else "") for p in skipped_paths)
     summary += NL + NL + f"> Note: the diff was too large; these files were not fully reviewed:" + NL + names
